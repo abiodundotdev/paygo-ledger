@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/PaygoLedger.Api/PaygoLedger.Api.csproj" />
+    <Project Path="src/PaygoLedger.Domain/PaygoLedger.Domain.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/PaygoLedger.Tests/PaygoLedger.Tests.csproj" />
+  </Folder>
+</Solution>

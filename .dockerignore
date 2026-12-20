@@ -1,0 +1,11 @@
+**/bin/
+**/obj/
+build/
+.gradle/
+.git/
+.github/
+.idea/
+.vs/
+*.md
+deploy/
+tests/

@@ -1,0 +1,9 @@
+# Keeps at least one replica running during node drains and cluster upgrades.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: paygo-ledger
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: { app: paygo-ledger }
