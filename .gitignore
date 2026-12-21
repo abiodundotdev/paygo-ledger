@@ -7,3 +7,7 @@ obj/
 TestResults/
 .vs/
 .idea/
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars

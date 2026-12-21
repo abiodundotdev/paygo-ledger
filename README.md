@@ -102,6 +102,46 @@ The provider's transaction id is the payment reference, so a redelivered payment
 | Metrics | System.Diagnostics.Metrics meters exported over OTLP: ASP.NET Core, runtime and the business counters listed above, available in Prometheus through the collector. |
 | Logs | Structured JSON console logs with trace and span ids (scopes included). |
 | Health | `/health/live` and `/health/ready` (database and Kafka checks), used by the Kubernetes probes. |
+| Application Insights | Set `APPLICATIONINSIGHTS_CONNECTION_STRING` and traces, metrics and logs are also exported to Azure Monitor. |
+| Dashboards and alerts | Grafana dashboard and Prometheus SLO burn-rate alerts (see SLOs, alerting and on-call). |
+
+## Azure
+
+The service runs on Kafka by default and on **Azure Service Bus** when configured: the same handlers, outbox and idempotency rules, a different broker. `deploy/azure` holds the **Terraform** for a full Azure environment.
+
+| Piece | Azure resource | Notes |
+|---|---|---|
+| Messaging | Azure Service Bus (Standard) topics and subscriptions | Duplicate detection on every topic (MessageId = event id, so an outbox re-publish is dropped); subscriptions dead-letter after 5 deliveries |
+| Compute | AKS with workload identity, zone-spread autoscaling node pool | The pod signs in to Service Bus with a managed identity; local auth is disabled, so there are no connection strings to leak |
+| Database | Azure Database for PostgreSQL Flexible Server 16 | Private access only, 14-day backups |
+| Telemetry | Application Insights (workspace-based) on Log Analytics | Traces, metrics and logs exported through the Azure Monitor OpenTelemetry exporter |
+
+How the transport switch works (`src/PaygoLedger.Api/Infrastructure/ServiceBus.cs`):
+- `ServiceBus:FullyQualifiedNamespace` (Azure, managed identity through `DefaultAzureCredential`) or `ServiceBus:ConnectionString` (local emulator) turns Service Bus on; with neither set, Kafka stays in charge.
+- Publishing: `ServiceBusEventProducer` sets MessageId to the event id and the partition key to the aggregate id, so one aggregate's messages stay in order.
+- Consuming: peek-lock with explicit settlement. A handled message is completed; an unreadable or invalid one is dead-lettered at once with the reason; a transient failure (database down, timeout) is abandoned, so Service Bus redelivers it and dead-letters it after `MaxDeliveryCount`.
+- Tests cover each settlement outcome and the switch itself (`ServiceBusTransportTests`).
+
+Deploy:
+
+```bash
+cd deploy/azure
+terraform init
+terraform apply -var subscription_id=<id> -var postgres_password=<secret>
+# then: annotate deploy/azure/service-account.yaml with the workload_identity_client_id output and set
+# ServiceBus__FullyQualifiedNamespace and APPLICATIONINSIGHTS_CONNECTION_STRING on the deployment
+```
+
+## SLOs, alerting and on-call
+
+| SLO | Target | Alert |
+|---|---|---|
+| Availability | 99.9% of requests succeed (non-5xx) over 30 days | `ErrorBudgetFastBurn` pages when the error budget burns 14.4x too fast over 1 hour and 5 minutes; `ErrorBudgetSlowBurn` opens a ticket at 6x over 6 hours and 30 minutes |
+| Latency | 95% of requests within 500 ms | `LatencyP95High` after 10 minutes above |
+
+- Rules: `deploy/observability/alerts.yml` (multi-window burn-rate alerts, as in the Google SRE workbook), loaded by Prometheus in Docker Compose.
+- Dashboard: **Grafana** at http://localhost:3000 after `docker compose up`, provisioned from `deploy/observability/grafana` (request rate, 5xx ratio against the budget, p95 latency by route, business events).
+- Runbook: [`docs/runbook.md`](docs/runbook.md) gives the first steps for each alert, how to find a failing request's trace, how to roll back and how to replay dead-lettered messages safely.
 
 ## Production readiness
 
@@ -110,6 +150,7 @@ The provider's transaction id is the payment reference, so a redelivered payment
 - **Kubernetes:** Deployment with liveness and readiness probes, resource requests and limits, a PodDisruptionBudget, and a HorizontalPodAutoscaler (`deploy/k8s`).
 - **Configuration:** everything environment-specific comes from environment variables or a Secret; nothing sensitive is committed.
 - **Database migrations:** EF Core model with explicit precision, unique indexes and concurrency tokens.
+- **Infrastructure as code:** Terraform for Azure in `deploy/azure`, checked with `terraform fmt` and `terraform validate` in CI.
 - **CI:** build and test on every push and pull request, Docker image build, CodeQL code scanning, and Dependabot for dependency, Action and base-image updates.
 - **Repository hygiene:** `SECURITY.md`, `CHANGELOG.md`, `Makefile`, `.editorconfig`, `.dockerignore`, MIT licence.
 

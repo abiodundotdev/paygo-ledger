@@ -1,0 +1,35 @@
+# SLOs for paygo-ledger
+#   Availability: 99.9% of requests succeed (non-5xx) over 30 days, an error budget of 0.1%.
+#   Latency: 95% of requests complete within 500 ms.
+# Burn-rate alerts follow the multi-window method from the Google SRE workbook: page when the budget would be gone in
+# about two days (14.4x burn over 1h and 5m), open a ticket when it would be gone in about ten days (6x over 6h and 30m).
+groups:
+  - name: paygo-ledger-slo
+    rules:
+      - record: slo:http_error_ratio:rate5m
+        expr: sum(rate(http_server_request_duration_seconds_count{http_response_status_code=~"5.."}[5m])) / sum(rate(http_server_request_duration_seconds_count[5m]))
+      - record: slo:http_error_ratio:rate30m
+        expr: sum(rate(http_server_request_duration_seconds_count{http_response_status_code=~"5.."}[30m])) / sum(rate(http_server_request_duration_seconds_count[30m]))
+      - record: slo:http_error_ratio:rate1h
+        expr: sum(rate(http_server_request_duration_seconds_count{http_response_status_code=~"5.."}[1h])) / sum(rate(http_server_request_duration_seconds_count[1h]))
+      - record: slo:http_error_ratio:rate6h
+        expr: sum(rate(http_server_request_duration_seconds_count{http_response_status_code=~"5.."}[6h])) / sum(rate(http_server_request_duration_seconds_count[6h]))
+      - alert: ErrorBudgetFastBurn
+        expr: slo:http_error_ratio:rate1h > (14.4 * 0.001) and slo:http_error_ratio:rate5m > (14.4 * 0.001)
+        labels: { severity: page, service: paygo-ledger }
+        annotations:
+          summary: "paygo-ledger is burning its error budget 14x too fast"
+          runbook: "docs/runbook.md#errorbudgetfastburn"
+      - alert: ErrorBudgetSlowBurn
+        expr: slo:http_error_ratio:rate6h > (6 * 0.001) and slo:http_error_ratio:rate30m > (6 * 0.001)
+        labels: { severity: ticket, service: paygo-ledger }
+        annotations:
+          summary: "paygo-ledger is burning its error budget 6x too fast"
+          runbook: "docs/runbook.md#errorbudgetslowburn"
+      - alert: LatencyP95High
+        expr: histogram_quantile(0.95, sum by (le) (rate(http_server_request_duration_seconds_bucket[5m]))) > 0.5
+        for: 10m
+        labels: { severity: ticket, service: paygo-ledger }
+        annotations:
+          summary: "paygo-ledger p95 latency above 500 ms for 10 minutes"
+          runbook: "docs/runbook.md#latencyp95high"
